@@ -15,9 +15,17 @@ All fields use string representations for portability across JSON boundaries:
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, field_validator
+
+#: Allowed confidence levels for a finding. ``"high"`` means tight evidence
+#: (e.g. a taint trace confirmed through multiple program points with no
+#: mitigating check observed); ``"medium"`` means source and sink are both
+#: present but the flow evidence is weaker; ``"low"`` means the sink is present
+#: but the source/flow is uncertain.
+Confidence = Literal["high", "medium", "low"]
+CONFIDENCE_LEVELS: tuple[str, ...] = ("high", "medium", "low")
 
 
 class TaintTrace(BaseModel):
@@ -62,6 +70,10 @@ class BinaryFinding(BaseModel):
             for tools that do not produce taint traces.
         symbol: The dangerous library symbol involved (radare2/static tools).
             ``None`` for tools that do not record a symbol.
+        confidence: Triage confidence level — one of ``"high"``, ``"medium"``,
+            or ``"low"``. Defaults to ``"medium"`` so existing producers that
+            do not set it remain valid. Computed by each check from the
+            specificity of the evidence it gathered.
     """
 
     cwe_id: str
@@ -70,6 +82,7 @@ class BinaryFinding(BaseModel):
     evidence: str
     taint_trace: list[TaintTrace] = []
     symbol: str | None = None
+    confidence: Confidence = "medium"
 
     @field_validator("cwe_id")
     @classmethod
@@ -94,6 +107,15 @@ class BinaryFinding(BaseModel):
             )
         return v
 
+    @field_validator("confidence")
+    @classmethod
+    def confidence_must_be_level(cls, v: str) -> str:
+        if v not in CONFIDENCE_LEVELS:
+            raise ValueError(
+                f"confidence must be one of {CONFIDENCE_LEVELS!r}, got: {v!r}"
+            )
+        return v
+
     # ------------------------------------------------------------------
     # Serialization helpers
     # ------------------------------------------------------------------
@@ -103,6 +125,7 @@ class BinaryFinding(BaseModel):
 
         Includes all fields. ``taint_trace`` is always present (empty list
         when absent). ``symbol`` is always present (``None`` when absent).
+        ``confidence`` is always present (``"medium"`` when not set).
         """
         return {
             "cwe_id": self.cwe_id,
@@ -111,6 +134,7 @@ class BinaryFinding(BaseModel):
             "evidence": self.evidence,
             "taint_trace": [tp.to_dict() for tp in self.taint_trace],
             "symbol": self.symbol,
+            "confidence": self.confidence,
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -132,6 +156,7 @@ class BinaryFinding(BaseModel):
             evidence=d["evidence"],
             taint_trace=trace,
             symbol=d.get("symbol"),
+            confidence=d.get("confidence", "medium"),
         )
 
     @classmethod

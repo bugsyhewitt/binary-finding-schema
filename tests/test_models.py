@@ -119,7 +119,15 @@ class TestBinaryFindingSerialization:
             symbol="strcpy",
         )
         d = f.to_dict()
-        assert set(d) == {"cwe_id", "function", "address", "evidence", "taint_trace", "symbol"}
+        assert set(d) == {
+            "cwe_id",
+            "function",
+            "address",
+            "evidence",
+            "taint_trace",
+            "symbol",
+            "confidence",
+        }
 
     def test_to_dict_values(self) -> None:
         f = BinaryFinding(
@@ -250,3 +258,54 @@ class TestValidation:
             evidence="scaled-index write",
         )
         assert f.taint_trace == []
+
+
+# ---------------------------------------------------------------------------
+# Confidence
+# ---------------------------------------------------------------------------
+
+class TestBinaryFindingConfidence:
+    def _finding(self, **overrides) -> BinaryFinding:
+        kwargs = dict(
+            cwe_id="CWE-119",
+            function="store_at",
+            address="0x401140",
+            evidence="scaled-index write",
+        )
+        kwargs.update(overrides)
+        return BinaryFinding(**kwargs)
+
+    def test_confidence_medium_by_default(self) -> None:
+        assert self._finding().confidence == "medium"
+
+    def test_confidence_accepts_all_levels(self) -> None:
+        for level in ("high", "medium", "low"):
+            assert self._finding(confidence=level).confidence == level
+
+    def test_confidence_rejects_unknown_level(self) -> None:
+        with pytest.raises(ValueError):
+            self._finding(confidence="critical")
+
+    def test_confidence_in_to_dict(self) -> None:
+        d = self._finding(confidence="high").to_dict()
+        assert d["confidence"] == "high"
+
+    def test_confidence_default_in_to_dict(self) -> None:
+        assert self._finding().to_dict()["confidence"] == "medium"
+
+    def test_confidence_from_dict_roundtrip(self) -> None:
+        f = self._finding(confidence="low")
+        f2 = BinaryFinding.from_dict(f.to_dict())
+        assert f2 == f
+        assert f2.confidence == "low"
+
+    def test_from_dict_without_confidence_defaults_to_medium(self) -> None:
+        # Legacy payloads predating the confidence field must still parse.
+        legacy = {
+            "cwe_id": "CWE-78",
+            "function": "run_cmd",
+            "address": "0x40118f",
+            "evidence": "tainted command",
+        }
+        f = BinaryFinding.from_dict(legacy)
+        assert f.confidence == "medium"
